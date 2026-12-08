@@ -13,7 +13,7 @@ import { expandOccurrences } from '@/lib/recurrence';
 import { lunarText } from '@/lib/lunar';
 import { loadAppearance, setAppearance, type Appearance } from '@/lib/appearance';
 import { downloadTaskBackup } from '@/lib/backup';
-import type { Occurrence, Task } from '@/lib/types';
+import type { NewTask, Occurrence, Task } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import SidebarTaskRow from './SidebarTaskRow.vue';
@@ -23,6 +23,7 @@ import AccountDialog from './AccountDialog.vue';
 import ImportDialog from './ImportDialog.vue';
 import NotificationDialog from './NotificationDialog.vue';
 import CalendarSettingsDialog from './CalendarSettingsDialog.vue';
+import MobileComposer from './MobileComposer.vue';
 import { pushState, refreshPushStatus } from '@/lib/push';
 
 defineProps<{ selectedKey?: string }>();
@@ -31,7 +32,8 @@ const store = useTaskStore();
 const mobile = useMediaQuery('(max-width: 767px)');
 // 与 TaskSheet 的内嵌详情面板同一断点：详情占住右侧时收集箱侧栏先让位
 const INBOX_KEY = 'wb.calendarInbox';
-const calendarInbox = ref(localStorage.getItem(INBOX_KEY) === '1');
+// 手机上收集箱是临时弹出的抽屉，不沿用上次的开合状态
+const calendarInbox = ref(!mobile.value && localStorage.getItem(INBOX_KEY) === '1');
 function setCalendarInbox(open: boolean) { calendarInbox.value = open; localStorage.setItem(INBOX_KEY, open ? '1' : '0'); }
 type View = 'today' | 'upcoming' | 'all' | 'inbox' | 'completed' | 'calendar' | 'trash' | 'tag' | 'search';
 const initialView = new URLSearchParams(window.location.search).get('view') as View;
@@ -50,6 +52,11 @@ const addInput = ref<HTMLInputElement>();
 const searchInput = ref<HTMLInputElement>();
 const scrollEl = ref<HTMLElement>();
 const addBusy = ref(false);
+// 手机：底部“+”打开的新建面板；日历月视图里选中的那天作为默认日期
+const composerOpen = ref(false);
+const composer = ref<InstanceType<typeof MobileComposer>>();
+const calendarDate = ref(store.currentDate);
+const composerDate = computed(() => view.value==='calendar' ? calendarDate.value : ['today','upcoming'].includes(view.value) ? store.currentDate : '');
 // 新建后不弹窗：底部提示一下，可点“编辑”；新行短暂高亮
 const notice = ref<{ text: string; occ?: Occurrence } | null>(null);
 const justAdded = ref('');
@@ -231,16 +238,22 @@ async function navigate(target: View, tag = '') {
   scrollEl.value?.scrollTo({top:0});
 }
 function collapse(key: string) { const next=new Set(collapsed.value);if(next.has(key))next.delete(key);else next.add(key);collapsed.value=next; }
-async function focusAdd() { if(['calendar','completed','trash','search'].includes(view.value))navigate('today');await nextTick();addInput.value?.focus(); }
+async function focusAdd() { if(mobile.value){navOpen.value=false;composerOpen.value=true;return;} if(['calendar','completed','trash','search'].includes(view.value))navigate('today');await nextTick();addInput.value?.focus(); }
 async function openSearch() { navigate('search');await nextTick();searchInput.value?.focus(); }
 async function addTask() {
-  if(addBusy.value||!titleInput.value.trim())return;
+  if(!titleInput.value.trim())return;
   const p=parseQuickAdd(titleInput.value,parseDate(store.currentDate));
+  // 只写了时间没写日期，按今天处理
+  const ok=await createTask({title:p.title,dueDate:p.dueDate??(p.dueTime||['today','upcoming'].includes(view.value)?store.currentDate:''),dueTime:p.dueTime??'',repeatRule:p.repeatRule??'none',repeatUntil:p.repeatUntil??''});
+  if(ok)titleInput.value='';
+  else{await nextTick();addInput.value?.focus();}
+}
+/** 顶部输入框和手机新建面板共用：创建任务并提示去向，返回是否成功 */
+async function createTask(input: Partial<NewTask> & { title: string; dueDate: string }) {
+  if(addBusy.value)return false;
   addBusy.value=true;
   try {
-    // 只写了时间没写日期，按今天处理
-    const task=await store.addTask({title:p.title,dueDate:p.dueDate??(p.dueTime||['today','upcoming'].includes(view.value)?store.currentDate:''),dueTime:p.dueTime??'',repeatRule:p.repeatRule??'none',repeatUntil:p.repeatUntil??'',tags:view.value==='tag'?[activeTag.value]:[]});
-    titleInput.value='';
+    const task=await store.addTask({...input,tags:view.value==='tag'?[activeTag.value]:[]});
     // 直接创建不弹窗；落到当前清单之外（如写了“明天”）时在提示里说明去向
     const occ=toOcc(task);
     const key=`${task.id}:${task.dueDate}`;
@@ -248,8 +261,12 @@ async function addTask() {
     const visible=groups.value.some(g=>g.items.some(o=>`${o.task.id}:${o.date}`===key));
     showNotice(visible?`已添加「${task.title}」`:`已添加「${task.title}」到${task.dueDate?formatDate(task.dueDate):'收集箱'}`,occ);
     if(visible){justAdded.value=key;setTimeout(()=>{if(justAdded.value===key)justAdded.value='';},1600);}
-  } catch { await nextTick();addInput.value?.focus(); }
+    return true;
+  } catch { return false; }
   finally {addBusy.value=false;}
+}
+async function onComposerCreate(input: Partial<NewTask> & { title: string; dueDate: string }) {
+  if(await createTask(input))composer.value?.reset();
 }
 function changeAppearance(value: Appearance) {appearance.value=value;setAppearance(value);}
 function onKey(event: KeyboardEvent) {
@@ -318,19 +335,18 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',onKey));
     <main class="wb-main-pane">
       <header class="wb-list-header">
         <div class="wb-list-heading">
-          <button v-if="mobile" class="wb-control" aria-label="打开清单导航" :aria-expanded="navOpen" @click="navOpen=true"><Menu /></button>
           <div><h1>{{ title }}</h1><p v-if="view==='today'">{{ dateLabel }}<span class="wb-lunar">{{ lunarLabel }}</span></p><p v-else-if="view==='upcoming'">{{ formatDate(store.currentDate) }} — {{ formatDate(addDays(store.currentDate,6)) }}</p></div>
         </div>
         <div v-if="view==='calendar'" class="wb-calendar-actions">
           <button type="button" class="wb-control" aria-label="日历设置" title="日历设置" @click="calendarSettingsOpen=true"><Settings aria-hidden="true" /></button>
-          <button v-if="!mobile" type="button" class="wb-inbox-toggle" :class="{ 'is-on': calendarInbox }" :aria-pressed="calendarInbox" @click="setCalendarInbox(!calendarInbox)"><Inbox aria-hidden="true" />收集箱<span>{{ store.inboxTasks.length }}</span></button>
+          <button type="button" class="wb-inbox-toggle" :class="{ 'is-on': calendarInbox }" :aria-pressed="calendarInbox" @click="setCalendarInbox(!calendarInbox)"><Inbox aria-hidden="true" />收集箱<span>{{ store.inboxTasks.length }}</span></button>
         </div>
         <label v-if="!['calendar','trash','completed'].includes(view)" class="wb-sort"><span class="sr-only">任务排序</span><select v-model="sort" aria-label="任务排序"><option value="priority">按优先级</option><option value="date">按日期</option><option value="title">按标题</option></select><ChevronDown /></label>
       </header>
-      <MonthView v-if="view==='calendar'" class="wb-workspace-calendar" :inbox-open="calendarInbox" @open-task="emit('open-task',$event)" @close-inbox="setCalendarInbox(false)" />
+      <MonthView v-if="view==='calendar'" v-model:selected-date="calendarDate" class="wb-workspace-calendar" :inbox-open="calendarInbox" @open-task="emit('open-task',$event)" @close-inbox="setCalendarInbox(false)" />
       <template v-else>
         <div class="wb-list-tools">
-          <form v-if="!['completed','trash','search'].includes(view)" class="wb-quick-entry" :aria-busy="addBusy" @submit.prevent="addTask">
+          <form v-if="!mobile&&!['completed','trash','search'].includes(view)" class="wb-quick-entry" :aria-busy="addBusy" @submit.prevent="addTask">
             <Plus aria-hidden="true" /><input ref="addInput" v-model="titleInput" aria-label="添加任务" placeholder="添加任务，试试“明天交周报”" :disabled="addBusy" @keydown.enter="($event as KeyboardEvent).isComposing && $event.preventDefault()" />
             <Button v-if="titleInput.trim()" type="submit" size="sm" :disabled="addBusy">{{ addBusy?'添加中':'添加' }}</Button><kbd v-else-if="!mobile">N</kbd>
           </form>
@@ -355,7 +371,15 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',onKey));
         </div>
         <footer class="wb-list-footer"><template v-if="view==='today'"><span>今日已完成 {{ store.todayOccurrences.filter(o=>o.completed).length }} / {{ store.todayOccurrences.length }}</span><div class="wb-progress" role="progressbar" aria-label="今日完成进度" :aria-valuenow="progress" :aria-valuemin="0" :aria-valuemax="100"><i :style="{width:progress+'%'}" /></div></template><span v-else>{{ view==='trash'?store.recycleBinTasks.length:occurrences.length }} 项任务</span></footer>
       </template>
+      <nav v-if="mobile" class="wb-mobile-nav" aria-label="主导航">
+        <button :class="{ 'is-active': view==='today' }" :aria-current="view==='today'?'page':undefined" @click="navigate('today')"><Sun aria-hidden="true" /><span>今天</span></button>
+        <button :class="{ 'is-active': view==='all' }" :aria-current="view==='all'?'page':undefined" @click="navigate('all')"><ListTodo aria-hidden="true" /><span>清单</span></button>
+        <button class="wb-mobile-add" aria-label="新建任务" @click="composerOpen=true"><Plus aria-hidden="true" /></button>
+        <button :class="{ 'is-active': view==='calendar' }" :aria-current="view==='calendar'?'page':undefined" @click="navigate('calendar')"><CalendarDays aria-hidden="true" /><span>日历</span></button>
+        <button :class="{ 'is-active': !['today','all','calendar'].includes(view) }" aria-label="打开清单导航" :aria-expanded="navOpen" @click="navOpen=true"><Menu aria-hidden="true" /><span>更多</span></button>
+      </nav>
     </main>
+    <MobileComposer v-if="mobile&&composerOpen" ref="composer" :default-date="composerDate" :busy="addBusy" @create="onComposerCreate" @close="composerOpen=false" />
     <div v-if="notice" class="wb-notice" role="status">
       <Check aria-hidden="true" /><span>{{ notice.text }}</span>
       <button v-if="notice.occ" type="button" @click="emit('open-task',notice.occ);notice=null">编辑</button>

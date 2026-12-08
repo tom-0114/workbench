@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Inbox, Plus } from "lucide-vue-next";
 import FullCalendar from "@fullcalendar/vue3";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import listPlugin from "@fullcalendar/list";
@@ -17,7 +16,7 @@ import type {
 } from "@fullcalendar/core";
 import { useTaskStore } from "@/stores/tasks";
 import type { Occurrence, RepeatRule } from "@/lib/types";
-import { fmtDate } from "@/lib/date";
+import { fmtDate, parseDate } from "@/lib/date";
 import { getDayMark } from "@/lib/cn-holidays";
 import { lunarCellText, lunarText } from "@/lib/lunar";
 import { getSchoolBreak, loadSchoolBreaks, schoolBreaks } from "@/lib/school-breaks";
@@ -26,14 +25,19 @@ import { reminderLabel, reminderTime } from "@/lib/reminders";
 import QuickAddPopover from "./QuickAddPopover.vue";
 import CalendarInbox from "./CalendarInbox.vue";
 import InboxSheet from "./InboxSheet.vue";
+import SidebarTaskRow from "./SidebarTaskRow.vue";
 
 const props = defineProps<{ inboxOpen?: boolean }>();
 const emit = defineEmits<{ (e: "open-task", occ: Occurrence): void; (e: "close-inbox"): void }>();
+/** 手机月视图里选中的那天：下方列出当天任务，新建时作为默认日期 */
+const selectedDate = defineModel<string>("selectedDate", { required: true });
 const store = useTaskStore();
 
 // 保持引用稳定，避免 options 重算时触发日历整体重建
 const BELL_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>';
+/** 重复任务按 id 轮流取色，个数要和 style.css 里的 .wb-rep-c* 对上 */
+const REPEAT_COLOR_COUNT = 6;
 const PLUGINS = [dayGridPlugin, listPlugin, multiMonthPlugin, interactionPlugin];
 const isMobile = useMediaQuery("(max-width: 767px)");
 
@@ -41,6 +45,10 @@ const quickAdd = ref<{ date: string; x: number; y: number } | null>(null);
 const quickAdding = ref(false);
 const range = ref<{ start: string; end: string } | null>(null);
 const calRef = ref<InstanceType<typeof FullCalendar>>();
+const viewType = ref(isMobile.value ? "listWeek" : "dayGridMonth");
+// 手机月视图格子太窄放不下标题：格子里只画圆点，任务列在月历下面
+const mobileMonth = computed(() => isMobile.value && viewType.value === "dayGridMonth");
+const NO_EVENTS: EventInput[] = [];
 
 function occToEvent(o: Occurrence): EventInput {
   return {
@@ -53,6 +61,7 @@ function occToEvent(o: Occurrence): EventInput {
       "wb-event",
       `wb-p${o.task.priority}`,
       o.completed ? "wb-done" : "wb-todo",
+      ...(o.task.repeatRule !== "none" ? ["wb-repeating", `wb-rep-c${o.task.id % REPEAT_COLOR_COUNT}`] : []),
     ],
     extendedProps: { occ: o },
   };
@@ -66,20 +75,60 @@ function toRuntimeDate(marker: unknown): Date {
   return new Date(m.year, m.month, m.day);
 }
 
-const events = computed<EventInput[]>(() => {
+const occurrences = computed<Occurrence[]>(() => {
   if (!range.value || !store.ready) return [];
   const occ = store.occurrencesInRange(range.value.start, range.value.end);
-  return (calendarPrefs.showCompleted ? occ : occ.filter((o) => !o.completed)).map(occToEvent);
+  return calendarPrefs.showCompleted ? occ : occ.filter((o) => !o.completed);
 });
+const events = computed<EventInput[]>(() => occurrences.value.map(occToEvent));
+// 未完成在前，其次按优先级
+const byDoneThenPriority = (a: Occurrence, b: Occurrence) =>
+  Number(a.completed) - Number(b.completed) || b.task.priority - a.task.priority || a.task.id - b.task.id;
+const occurrencesByDate = computed(() => {
+  const map = new Map<string, Occurrence[]>();
+  for (const o of occurrences.value) {
+    const list = map.get(o.date);
+    if (list) list.push(o);
+    else map.set(o.date, [o]);
+  }
+  for (const list of map.values()) list.sort(byDoneThenPriority);
+  return map;
+});
+const selectedOccurrences = computed(() => occurrencesByDate.value.get(selectedDate.value) ?? []);
+const selectedLabel = computed(() => {
+  const d = parseDate(selectedDate.value);
+  const day = selectedDate.value === store.currentDate ? "今天" : `${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${day} · ${"周日,周一,周二,周三,周四,周五,周六".split(",")[d.getDay()]}${calendarPrefs.lunar ? ` · ${lunarText(selectedDate.value)}` : ""}`;
+});
+const MAX_DOTS = 4;
+/** 手机月历格子里的圆点：重复任务用各自的颜色，其余按优先级 */
+function dayDotsHtml(date: string) {
+  const list = occurrencesByDate.value.get(date);
+  // 没有任务也占位，同一行格子才一样高
+  if (!list) return `<span class="wb-day-dots"></span>`;
+  const dots = list
+    .slice(0, MAX_DOTS)
+    .map((o) => `<i class="${o.task.repeatRule !== "none" ? `wb-rep-c${o.task.id % REPEAT_COLOR_COUNT}` : `wb-p${o.task.priority}`}${o.completed ? " is-done" : ""}"></i>`)
+    .join("");
+  return `<span class="wb-day-dots" aria-label="${list.length} 项任务">${dots}</span>`;
+}
 
 function onDatesSet(arg: DatesSetArg) {
   const end = new Date(arg.end);
   end.setDate(end.getDate() - 1); // FullCalendar 的 end 是开区间
   range.value = { start: fmtDate(arg.start), end: fmtDate(end) };
+  viewType.value = arg.view.type;
+  // 翻到别的月份时，选中日跟过去：当月有今天就选今天，否则选 1 号
+  const monthStart = fmtDate(arg.view.currentStart);
+  const monthEnd = fmtDate(new Date(arg.view.currentEnd.getTime() - 86_400_000));
+  if (mobileMonth.value && (selectedDate.value < monthStart || selectedDate.value > monthEnd)) {
+    selectedDate.value = store.currentDate >= monthStart && store.currentDate <= monthEnd ? store.currentDate : monthStart;
+  }
 }
 
 function onDateClick(arg: DateClickArg) {
-  quickAdd.value = { date: arg.dateStr, x: arg.jsEvent.clientX, y: arg.jsEvent.clientY };
+  if (isMobile.value) selectedDate.value = arg.dateStr;
+  else quickAdd.value = { date: arg.dateStr, x: arg.jsEvent.clientX, y: arg.jsEvent.clientY };
 }
 
 async function onEventClick(arg: EventClickArg) {
@@ -147,8 +196,6 @@ async function onEventDragStop(arg: EventDragStopArg) {
   }
 }
 
-const inboxSheetOpen = ref(false);
-
 // 侧栏开合会改变日历宽度，FullCalendar 只监听窗口尺寸，需要手动通知
 watch(
   () => props.inboxOpen,
@@ -184,10 +231,6 @@ async function onQuickCreate(
 function onCalendarNav(event: Event) {
   const detail = (event as CustomEvent<string>).detail;
   const api = calRef.value?.getApi();
-  if (detail === "quickadd") {
-    openMobileQuickAdd();
-    return;
-  }
   if (!api) return;
   if (detail === "prev") api.prev();
   else if (detail === "next") api.next();
@@ -207,26 +250,20 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointermove", trackInboxHover);
 });
 
-function openMobileQuickAdd() {
-  quickAdd.value = {
-    date: store.currentDate,
-    x: Math.max(16, window.innerWidth - 300),
-    y: Math.min(window.innerHeight * 0.32, 240),
-  };
-}
-
 const options = computed<CalendarOptions>(() => {
   // 在这里读一遍寒暑假和显示偏好，改动后生成新配置，日历才会重绘格子
   void JSON.stringify(schoolBreaks);
   const { lunar: showLunar, holidayMarks, firstDay } = calendarPrefs;
   const breakOf = getSchoolBreak;
   const markOf = (date: string) => (holidayMarks ? getDayMark(date) : undefined);
+  const dotsOf = mobileMonth.value ? dayDotsHtml : () => "";
+  const selected = mobileMonth.value ? selectedDate.value : "";
   return {
     plugins: PLUGINS,
     initialView: isMobile.value ? "listWeek" : "dayGridMonth",
     locale: zhCn,
     firstDay,
-    height: "100%",
+    height: mobileMonth.value ? "auto" : "100%",
     headerToolbar: isMobile.value
       ? {
           left: "title",
@@ -274,7 +311,7 @@ const options = computed<CalendarOptions>(() => {
       const sb = breakOf(date);
       const breakBadge = sb ? `<span class="wb-break-badge">${escapeHtml(sb.name)}</span>` : "";
       return {
-        html: `<span class="wb-daynum">${num}</span>${lunar ? `<span class="wb-lunar-day${lunar.special ? " is-special" : ""}">${lunar.text}</span>` : ""}${badge}${breakBadge}`,
+        html: `<span class="wb-daynum">${num}</span>${lunar ? `<span class="wb-lunar-day${lunar.special ? " is-special" : ""}">${lunar.text}</span>` : ""}${badge}${breakBadge}${dotsOf(date)}`,
       };
     },
     // 节假日(休)/调休上班(班)/周末 背景区分
@@ -284,6 +321,7 @@ const options = computed<CalendarOptions>(() => {
       const dow = arg.date.getDay();
       const classes = mark ? [mark.type === "holiday" ? "wb-holiday" : "wb-workday"] : dow === 0 || dow === 6 ? ["wb-weekend"] : [];
       if (breakOf(date)) classes.push("wb-school-break");
+      if (date === selected) classes.push("wb-selected-day");
       return classes;
     },
     // 同一天内：未完成在前，已完成沉底；设了提醒的按提醒时间排在前面，其次按优先级降序
@@ -312,7 +350,7 @@ const options = computed<CalendarOptions>(() => {
     drop: onExternalDrop,
     eventDragStart: onEventDragStart,
     eventDragStop: onEventDragStop,
-    events: events.value,
+    events: mobileMonth.value ? NO_EVENTS : events.value,
     datesSet: onDatesSet,
     dateClick: onDateClick,
     eventClick: onEventClick,
@@ -387,9 +425,16 @@ const options = computed<CalendarOptions>(() => {
 
 <template>
   <div class="wb-calendar h-full" :class="{ 'has-inbox': inboxOpen && !isMobile, 'hide-year-tasks': !calendarPrefs.yearTasks }">
-    <div class="wb-calendar-main">
+    <div class="wb-calendar-main" :class="{ 'is-mobile-month': mobileMonth }">
       <!-- key 绑定日期：跨零点时重建日历，让“今天”的蓝圈移动到新的一天 -->
       <FullCalendar ref="calRef" :key="`${store.currentDate}:${isMobile ? 'mobile' : 'desktop'}`" :options="options" />
+      <section v-if="mobileMonth" class="wb-day-panel" aria-live="polite">
+        <h2>{{ selectedLabel }}<span v-if="selectedOccurrences.length">{{ selectedOccurrences.length }}</span></h2>
+        <ul v-if="selectedOccurrences.length" class="wb-task-list">
+          <SidebarTaskRow v-for="occ in selectedOccurrences" :key="`${occ.task.id}:${occ.date}`" :occurrence="occ" @open-task="emit('open-task', $event)" />
+        </ul>
+        <p v-else class="wb-day-empty">这天还没有安排，点下方的“+”添加</p>
+      </section>
     </div>
     <CalendarInbox
       v-if="inboxOpen && !isMobile"
@@ -406,27 +451,6 @@ const options = computed<CalendarOptions>(() => {
       @create="onQuickCreate"
       @close="quickAdd = null"
     />
-    <button
-      v-if="isMobile"
-      type="button"
-      class="wb-calendar-inbox-btn"
-      :aria-label="`收集箱，${store.inboxTasks.length} 项`"
-      @click="inboxSheetOpen = true"
-    >
-      <Inbox aria-hidden="true" />
-      <span>收集箱</span>
-      <span v-if="store.inboxTasks.length" class="wb-calendar-inbox-badge">{{ store.inboxTasks.length }}</span>
-    </button>
-    <InboxSheet v-if="isMobile" v-model:open="inboxSheetOpen" />
-    <button
-      v-if="isMobile"
-      type="button"
-      class="wb-calendar-add"
-      aria-label="新建今天的待办"
-      @click="openMobileQuickAdd"
-    >
-      <Plus aria-hidden="true" />
-      <span>新建</span>
-    </button>
+    <InboxSheet v-if="isMobile" :open="!!inboxOpen" @update:open="!$event && emit('close-inbox')" />
   </div>
 </template>

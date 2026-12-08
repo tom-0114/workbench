@@ -118,6 +118,12 @@ async function save() {
   }
 }
 
+// 手机上打开抽屉不自动聚焦标题，否则键盘立刻弹出挡住半屏；焦点落在抽屉本身
+function focusSheetOnly(event: Event) {
+  event.preventDefault();
+  (event.target as HTMLElement | null)?.focus();
+}
+
 async function remove() {
   if (!draft.value || saving.value || removing.value) return;
   if (!confirmingDelete.value) {
@@ -173,6 +179,7 @@ async function remove() {
       v-if="draft"
       side="bottom"
       class="wb-task-sheet gap-0 p-0"
+      @open-auto-focus="focusSheetOnly"
     >
       <div class="mx-auto mt-2.5 h-1 w-9 flex-none rounded-full" style="background: var(--border-subtle)" aria-hidden="true" />
       <SheetHeader class="border-b px-5 pb-3 pt-2 text-left">
@@ -191,6 +198,7 @@ async function remove() {
         :removing="removing"
         :confirming-delete="confirmingDelete"
         :action-error="actionError"
+        compact
         @save="save"
         @remove="remove"
         @cancel="open = false"

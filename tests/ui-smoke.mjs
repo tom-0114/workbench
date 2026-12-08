@@ -543,7 +543,12 @@ try {
   const m=await mobileContext.newPage();await m.goto(base);await m.locator('h1').waitFor();
   activePage=m;m.setDefaultTimeout(10000);
   await check('mobile navigation, inbox add and bottom sheet',async()=>{
-    assert.equal(await m.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await nav(m,'收集箱');await m.getByRole('textbox',{name:'添加任务',exact:true}).fill('手机收集箱任务');await m.getByRole('textbox',{name:'添加任务',exact:true}).press('Enter');await openDetail(m,'手机收集箱任务');await m.locator('[data-slot="sheet-content"]').waitFor();assert.equal(await m.locator('#wb-date').inputValue(),'');await m.locator('#wb-notes').fill('手机备注');await save(m);await m.reload();await nav(m,'收集箱');await openDetail(m,'手机收集箱任务');await m.locator('#wb-notes').waitFor();assert.equal(await m.locator('#wb-notes').inputValue(),'手机备注');await closed(m);
+    assert.equal(await m.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await nav(m,'收集箱');
+    // 新建走底部“+”打开的面板；添加后面板不关，方便连续记
+    assert.equal(await m.locator('.wb-quick-entry').count(),0);await m.getByRole('button',{name:'新建任务',exact:true}).click();const composer=m.getByRole('dialog',{name:'新建任务'});await composer.getByRole('textbox',{name:'添加任务',exact:true}).fill('手机收集箱任务');await composer.getByRole('textbox',{name:'添加任务',exact:true}).press('Enter');await row(m,'手机收集箱任务');assert.equal(await composer.getByRole('textbox',{name:'添加任务',exact:true}).inputValue(),'');await m.locator('.wb-composer-backdrop').click({position:{x:100,y:100}});await composer.waitFor({state:'hidden'});
+    await openDetail(m,'手机收集箱任务');await m.locator('[data-slot="sheet-content"]').waitFor();assert.equal(await m.locator('#wb-date').inputValue(),'');
+    // 打开不自动聚焦标题（否则键盘立刻弹出）；没填过的次要字段先收起
+    assert.equal(await m.evaluate(()=>document.activeElement?.id),'');assert.equal(await m.locator('#wb-notes').count(),0);await m.getByRole('button',{name:/更多选项/}).click();await m.locator('#wb-notes').fill('手机备注');await save(m);await m.reload();await nav(m,'收集箱');await openDetail(m,'手机收集箱任务');await m.locator('#wb-notes').waitFor();assert.equal(await m.locator('#wb-notes').inputValue(),'手机备注');await closed(m);
   });
   await check('mobile task menu remains accessible',async()=>{const r=await row(m,'手机收集箱任务');await r.getByRole('button',{name:'更多操作：手机收集箱任务'}).click();await m.getByRole('button',{name:'移到今天',exact:true}).click();await r.waitFor({state:'hidden'});await nav(m,'今天');await row(m,'手机收集箱任务');});
   await check('mobile quick date and priority',async()=>{
@@ -554,10 +559,22 @@ try {
     await r.locator('.wb-pri-btn').click();await m.locator('.wb-pri-menu').last().getByRole('button',{name:'设为高优先级'}).click();await m.locator('.wb-sidebar-row.is-pri-high').filter({has:m.getByText('手机收集箱任务',{exact:true})}).waitFor();
   });
   await check('mobile calendar inbox sheet schedules a task',async()=>{
-    await nav(m,'日历');await m.locator('.wb-calendar-inbox-btn').click();
+    await nav(m,'日历');await m.locator('.wb-inbox-toggle').click();
     const sheet=m.locator('.wb-inbox-sheet');await sheet.waitFor();
     const item=sheet.locator('li').filter({hasText:'预约周末的口腔检查'});await item.getByRole('button',{name:'明天',exact:true}).click();
     await waitForTask(7,t=>t.dueDate===localDate(1));
+  });
+  await check('mobile month shows dots, day list and adds to the selected day',async()=>{
+    await m.keyboard.press('Escape');await m.locator('.wb-inbox-sheet').waitFor({state:'hidden'});
+    await m.locator('.wb-mobile-nav').getByRole('button',{name:'日历',exact:true}).click();await m.getByRole('button',{name:'月',exact:true}).click();
+    const today=m.locator(`.fc-daygrid-day[data-date="${localDate()}"]`);await today.locator('.wb-day-dots i').first().waitFor();
+    assert.equal(await m.locator('.fc-daygrid-event').count(),0,'手机月历格子里不放任务标题');
+    const panel=m.locator('.wb-day-panel');await panel.getByText('写周报',{exact:true}).waitFor();
+    // 只在当月的格子里选，避免点到月末露出的下月日期后翻页
+    const target=localDate(2).slice(0,7)===localDate().slice(0,7)?localDate(2):localDate(-2);
+    await m.locator(`.fc-daygrid-day[data-date="${target}"]`).tap();await m.locator(`.fc-daygrid-day.wb-selected-day[data-date="${target}"]`).waitFor();
+    await m.getByRole('button',{name:'新建任务',exact:true}).click();const composer=m.getByRole('dialog',{name:'新建任务'});await composer.getByRole('textbox',{name:'添加任务',exact:true}).fill('月历选中日新建');await composer.getByRole('button',{name:'添加',exact:true}).click();
+    await waitForTaskWhere(t=>t.title==='月历选中日新建'&&t.dueDate===target);await m.locator('.wb-composer-backdrop').click({position:{x:100,y:100}});await panel.getByText('月历选中日新建',{exact:true}).waitFor();
   });
   await check('mobile long-press drags a task to another day',async()=>{
     await m.reload();await nav(m,'最近 7 天');const r=await row(m,'读完《纳瓦尔宝典》第三章');

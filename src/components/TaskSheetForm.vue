@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import dayjs from "dayjs";
-import { Bell, Flame, LoaderCircle, X } from "lucide-vue-next";
+import { Bell, ChevronDown, Flame, LoaderCircle, X } from "lucide-vue-next";
 import type { Task } from "@/lib/types";
 import { PRIORITY_LABELS, REPEAT_LABELS } from "@/lib/types";
 import { useTaskStore } from "@/stores/tasks";
@@ -35,6 +35,8 @@ const props = defineProps<{
   actionError: string;
   /** 打开的是哪一天的实例：重复任务的子任务按天勾选 */
   occurrenceDate?: string;
+  /** 手机抽屉：没填过的次要字段先收起来，删除按钮弱化 */
+  compact?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -47,6 +49,16 @@ const tagsInput = defineModel<string>("tagsInput", { required: true });
 
 const priorityOptions: (Task["priority"])[] = [0, 1, 2, 3];
 const store = useTaskStore();
+
+// 次要字段（优先级、重复、子任务、标签、备注）只要有一项填过就直接展开，免得内容被藏起来
+const moreOpen = ref(
+  !props.compact ||
+    props.draft.priority > 0 ||
+    props.draft.repeatRule !== "none" ||
+    !!props.draft.notes ||
+    !!tagsInput.value.trim() ||
+    !!store.subtasksByParent.get(props.draft.id)?.length,
+);
 
 const pad = (n: number) => String(n).padStart(2, "0");
 // 提醒 = 日期 + 时间，存成相对任务当天 09:00 的提前量，重复任务每一次按同样的间隔提醒
@@ -207,6 +219,10 @@ const repeatOptions: Task["repeatRule"][] = [
         <p v-if="pushHint" class="text-[13px]" style="color: var(--text-secondary)">{{ pushHint }}</p>
       </div>
 
+      <button v-if="!moreOpen" type="button" class="wb-form-more" @click="moreOpen = true">
+        更多选项<span>优先级、重复、子任务、标签、备注</span><ChevronDown aria-hidden="true" />
+      </button>
+      <template v-else>
       <div class="grid grid-cols-2 gap-3">
         <div class="wb-form-field">
           <Label>优先级</Label>
@@ -275,6 +291,7 @@ const repeatOptions: Task["repeatRule"][] = [
           @keydown.enter="onEnterKey"
         />
       </div>
+      </template>
 
       <label
         v-if="draft.repeatRule === 'none'"
@@ -295,7 +312,7 @@ const repeatOptions: Task["repeatRule"][] = [
       class="flex flex-row items-center justify-between border-t px-6 py-3"
       style="border-color: var(--border-subtle)"
     >
-      <Button variant="destructive" :disabled="saving || removing" @click="emit('remove')">
+      <Button :variant="compact && !confirmingDelete ? 'ghost' : 'destructive'" :class="{ 'text-destructive': compact && !confirmingDelete }" :disabled="saving || removing" @click="emit('remove')">
         <LoaderCircle v-if="removing" data-icon="inline-start" class="animate-spin" aria-hidden="true" />
         {{ removing ? "删除中" : confirmingDelete ? "确认删除" : "删除" }}
       </Button>

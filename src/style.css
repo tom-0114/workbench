@@ -12,6 +12,8 @@
   --text-tertiary: #6c7584;
   --border-subtle: #e9ecf1;
   --accent-color: #3e60ca;
+  --repeat-mix: 12%;
+  --repeat-mix-hover: 20%;
   --selection-bg: #e9efff;
   --priority-high: #bf3643;
   --priority-medium: #9c650b;
@@ -66,6 +68,8 @@
   --popover: #252528;
   --popover-foreground: var(--text-primary);
   --accent-color: #9ab6ff;
+  --repeat-mix: 20%;
+  --repeat-mix-hover: 28%;
   --primary: #9ab6ff;
   --primary-foreground: #192544;
   --selection-bg: #2a3753;
@@ -521,40 +525,6 @@
   height: 16px;
 }
 
-.wb-calendar-add {
-  position: absolute;
-  z-index: 25;
-  right: 18px;
-  bottom: 18px;
-  display: none;
-  width: 48px;
-  height: 48px;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  background: var(--accent-color);
-  box-shadow: 0 8px 22px rgba(0, 122, 255, 0.28);
-  color: #fff;
-}
-
-.wb-calendar-add:active {
-  transform: scale(0.96);
-}
-
-.wb-calendar-add svg {
-  width: 22px;
-  height: 22px;
-}
-
-.wb-calendar-add span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
-
 .wb-calendar {
   position: relative;
   display: flex;
@@ -604,9 +574,6 @@
 body > .wb-inbox-item { background:var(--bg-primary); border:1px solid var(--border-subtle); box-shadow:0 4px 14px rgba(0,0,0,.14); }
 
 /* 手机：日历底部的收集箱按钮 + 底部抽屉 */
-.wb-calendar-inbox-btn { position:absolute; z-index:25; left:18px; bottom:calc(env(safe-area-inset-bottom) + 12px); display:inline-flex; align-items:center; gap:6px; height:40px; padding:0 14px; border:1px solid var(--border-subtle); border-radius:999px; background:var(--bg-primary); box-shadow:0 4px 14px rgba(0,0,0,.1); color:var(--text-primary); font-size:14px; }
-.wb-calendar-inbox-btn svg { width:17px; height:17px; color:var(--text-secondary); }
-.wb-calendar-inbox-badge { min-width:20px; padding:0 6px; border-radius:10px; background:var(--accent-color); color:#fff; font-size:12px; line-height:20px; text-align:center; }
 .wb-inbox-sheet { max-height:min(80dvh,640px); }
 .wb-inbox-sheet-list { overflow-y:auto; padding:6px 12px max(16px,env(safe-area-inset-bottom)); }
 .wb-inbox-sheet-list li { display:flex; flex-direction:column; gap:8px; padding:12px 6px; border-bottom:1px solid var(--border-subtle); }
@@ -1329,6 +1296,24 @@ body [data-slot="dialog-overlay"] {
   font-size: 10px;
   color: var(--text-tertiary);
 }
+/* 重复任务各自一种浅底色，和单次任务区分；拖拽镜像保持自己的白底 */
+.wb-rep-c0 { --repeat-tint: #34a853; }
+.wb-rep-c1 { --repeat-tint: #3e7bfa; }
+.wb-rep-c2 { --repeat-tint: #9b59d0; }
+.wb-rep-c3 { --repeat-tint: #f08c1a; }
+.wb-rep-c4 { --repeat-tint: #e2557b; }
+.wb-rep-c5 { --repeat-tint: #14a3a3; }
+.wb-event.wb-repeating:not(.fc-event-dragging),
+.wb-calendar .fc .fc-list-event.wb-repeating .wb-event-content {
+  background: color-mix(in srgb, var(--repeat-tint) var(--repeat-mix), transparent);
+}
+.wb-event.wb-repeating:not(.fc-event-dragging):hover,
+.wb-calendar .fc .fc-list-event.wb-repeating .wb-event-content:hover {
+  background: color-mix(in srgb, var(--repeat-tint) var(--repeat-mix-hover), transparent);
+}
+.wb-calendar .fc .fc-list-event.wb-repeating:not(.fc-event-dragging) {
+  background: transparent;
+}
 /* 优先级 = 圆点颜色，仅此而已 */
 .wb-event.wb-p0 { --dot-color: var(--text-secondary); }
 .wb-event.wb-p1 { --dot-color: var(--priority-low); }
@@ -1563,14 +1548,6 @@ body [data-slot="dialog-overlay"] {
 
   .wb-login-field input {
     font-size: 16px;
-  }
-
-  .wb-calendar-add {
-    display: inline-flex;
-    width: 44px;
-    height: 44px;
-    bottom: calc(env(safe-area-inset-bottom) + 12px);
-    box-shadow: 0 4px 14px rgba(0, 122, 255, 0.22);
   }
 
   .wb-operation-error {
@@ -1964,3 +1941,81 @@ body.wb-list-dragging, body.wb-list-dragging * { cursor:grabbing !important; use
 .wb-cal-toggle label { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
 /* “另外 N 个”弹层会带上当天格子的类名，周末/休/班的半透明底色会让下面的任务透上来 */
 .wb-calendar .fc .fc-more-popover.fc-popover.fc-day { background: var(--bg-primary); }
+
+/* =========================================================
+   手机端：底部标签栏、统一新建面板、月历圆点 + 当天任务
+   ========================================================= */
+.wb-composer-backdrop { position:fixed; inset:0; z-index:60; background:rgba(20,28,45,.28); }
+.wb-composer { position:fixed; left:0; right:0; z-index:61; display:flex; flex-direction:column; gap:10px; padding:12px 14px calc(12px + env(safe-area-inset-bottom)); border-top:1px solid var(--border-subtle); border-radius:16px 16px 0 0; background:var(--bg-primary); box-shadow:0 -8px 28px rgba(0,0,0,.16); animation:wb-list-enter 180ms ease-out; }
+/* 键盘弹出后底部安全区已被键盘占掉 */
+.wb-composer.has-keyboard { padding-bottom:10px; }
+.wb-composer-input { display:flex; align-items:center; gap:8px; }
+.wb-composer-input input { flex:1; min-width:0; height:44px; padding:0 12px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--bg-secondary); color:var(--text-primary); font-size:16px; outline:none; }
+.wb-composer-input input:focus { border-color:var(--accent-color); }
+.wb-composer-input button { display:grid; flex:none; width:44px; height:44px; place-items:center; border-radius:50%; background:var(--primary); color:var(--primary-foreground); }
+.wb-composer-input button:disabled { opacity:.4; }
+.wb-composer-input button svg { width:20px; height:20px; }
+.wb-composer-hint { padding:0 2px; color:var(--accent-color); font-size:13px; }
+.wb-composer-chips { display:flex; align-items:center; gap:8px; overflow-x:auto; scrollbar-width:none; }
+.wb-composer-chips>div { display:flex; gap:8px; }
+.wb-composer-chips button { display:inline-flex; flex:none; align-items:center; gap:5px; height:36px; padding:0 13px; border:1px solid var(--border-subtle); border-radius:999px; color:var(--text-secondary); font-size:14px; white-space:nowrap; }
+.wb-composer-chips button.is-current { border-color:var(--accent-color); background:var(--selection-bg); color:var(--accent-color); }
+.wb-composer-chips button:disabled { opacity:.45; }
+.wb-composer-priority svg { width:15px; height:15px; }
+.wb-composer-priority.is-pri-1 { color:var(--priority-low); }
+.wb-composer-priority.is-pri-2 { color:var(--priority-medium); }
+.wb-composer-priority.is-pri-3 { color:var(--priority-high); }
+
+.wb-day-dots { display:none; }
+@media (max-width:767px) {
+  .wb-mobile-nav { gap:2px; padding-inline:6px; }
+  .wb-mobile-nav button { flex-direction:column; gap:3px; font-size:11px; }
+  .wb-mobile-nav .wb-mobile-add { flex:none; align-self:center; width:48px; height:48px; min-height:48px; margin-inline:6px; border-radius:50%; background:var(--primary); color:var(--primary-foreground); box-shadow:0 4px 14px color-mix(in srgb, var(--accent-color) 30%, transparent); }
+  .wb-mobile-nav .wb-mobile-add svg { width:24px; height:24px; }
+  /* “更多”在右下角，导航抽屉从右边滑出 */
+  .wb-navigation { left:auto; right:0; transform:translateX(100%); }
+  /* 底部有标签栏和新建面板，提示放到顶部 */
+  .wb-notice { top:max(12px, env(safe-area-inset-top)); bottom:auto; }
+
+  /* 没有汉堡按钮和顶部输入框了，头部收紧 */
+  .wb-list-header { padding:14px 18px 34px; min-height:80px; }
+  .wb-list-header:not(:has(.wb-list-heading p)) { padding-bottom:14px; min-height:60px; }
+  .wb-list-heading p { left:18px; bottom:10px; }
+  .wb-list-tools { padding:0 18px; }
+  .wb-list-tools .wb-search-field { margin:12px 0 6px; }
+  .wb-list-footer { padding:7px 18px; font-size:12px; }
+  .wb-inbox-toggle { height:36px; }
+
+  /* 任务行两行：标题和标签一行，日期一行；勾选框和旗子的可点范围放大到 40px 左右 */
+  .wb-main-pane .wb-sidebar-row { min-height:0; gap:0 10px; padding:7px 10px; }
+  .wb-main-pane .wb-sidebar-title>.wb-row-copy { flex-direction:row; flex-wrap:wrap; align-items:baseline; gap:1px 8px; }
+  .wb-row-tags { gap:6px; font-size:12px; }
+  .wb-main-pane .wb-row-date { min-height:24px; padding:1px 6px 1px 0; }
+  .wb-main-pane .wb-task-priority { position:relative; }
+  .wb-main-pane .wb-sidebar-row>.wb-check::after { content:""; position:absolute; inset:-12px; }
+  .wb-main-pane .wb-task-priority::after { content:""; position:absolute; inset:-11px -5px; }
+  .wb-main-pane .wb-task-more { width:40px; height:40px; margin:-4px -4px -4px 0; }
+
+  /* 月视图：上面月历只放日期和圆点，下面列出选中那天的任务 */
+  .wb-calendar-main.is-mobile-month { display:flex; flex-direction:column; min-height:0; }
+  .wb-calendar-main.is-mobile-month>.fc { flex:none; }
+  .wb-calendar-main.is-mobile-month .fc-daygrid-day-events,
+  .wb-calendar-main.is-mobile-month .fc-daygrid-day-bottom { display:none; }
+  .wb-calendar-main.is-mobile-month .fc-daygrid-day-frame { min-height:0; padding-bottom:5px; }
+  .wb-calendar-main.is-mobile-month .fc-daygrid-day-top { justify-content:center; }
+  .wb-calendar-main.is-mobile-month .wb-day-dots { display:flex; order:5; flex-basis:100%; justify-content:center; gap:3px; height:5px; margin-top:4px; }
+  .wb-day-dots i { width:5px; height:5px; border-radius:50%; background:var(--text-tertiary); }
+  .wb-day-dots i.wb-p1 { background:var(--priority-low); }
+  .wb-day-dots i.wb-p2 { background:var(--priority-medium); }
+  .wb-day-dots i.wb-p3 { background:var(--priority-high); }
+  .wb-day-dots i[class*="wb-rep-c"] { background:var(--repeat-tint); }
+  .wb-day-dots i.is-done { opacity:.35; }
+  .wb-calendar .fc .wb-selected-day:not(.fc-day-today) .wb-daynum { border-radius:50%; box-shadow:inset 0 0 0 1.5px var(--accent-color); color:var(--accent-color); }
+  .wb-day-panel { flex:1; min-height:0; overflow-y:auto; padding:10px 8px 16px; border-top:1px solid var(--border-subtle); }
+  .wb-day-panel h2 { display:flex; align-items:baseline; gap:8px; padding:0 10px 4px; color:var(--text-primary); font-size:14px; font-weight:600; }
+  .wb-day-panel h2 span { color:var(--text-tertiary); font-weight:400; }
+  .wb-day-empty { padding:22px 10px; color:var(--text-tertiary); font-size:14px; text-align:center; }
+}
+.wb-form-more { display:flex; align-items:center; gap:8px; min-height:44px; padding:0 12px; border:1px dashed var(--border-subtle); border-radius:10px; color:var(--text-primary); font-size:14px; text-align:left; }
+.wb-form-more span { flex:1; min-width:0; overflow:hidden; color:var(--text-tertiary); font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.wb-form-more svg { flex:none; width:16px; height:16px; color:var(--text-tertiary); }

@@ -16,9 +16,6 @@ const title = ref("");
 const inputEl = ref<HTMLInputElement>();
 const cardEl = ref<HTMLFormElement>();
 
-/** 移动端判定只取挂载时刻，弹层生命周期内视口不会跨断点变化 */
-const isMobileViewport = window.innerWidth < 768;
-
 /** “添加到 2026-10-14”太生硬，标题里用 10月14日 */
 function dayLabel(date: string) {
   const [y, m, d] = date.split("-").map(Number);
@@ -31,23 +28,12 @@ const dateLabel = computed(() => dayLabel(props.date));
 const parsed = computed(() => parseQuickAdd(title.value));
 const hasApplied = computed(() => !!(parsed.value.dueDate || parsed.value.repeatRule || parsed.value.dueTime));
 
-/** 弹层位置：桌面跟随点击；移动端贴底（避让底部导航与安全区），像迷你抽屉 */
-const style = computed(() => {
-  if (isMobileViewport) {
-    return {
-      left: "12px",
-      right: "12px",
-      width: "auto",
-      top: "auto",
-      bottom: "calc(env(safe-area-inset-bottom) + 72px)",
-    };
-  }
-  return {
-    left: Math.max(8, Math.min(props.x, window.innerWidth - 272)) + "px",
-    top: Math.max(8, Math.min(props.y + 6, window.innerHeight - 126)) + "px",
-    width: "256px",
-  };
-});
+/** 只在桌面用（手机走 MobileComposer）：弹层跟随点击位置，不超出窗口 */
+const style = computed(() => ({
+  left: Math.max(8, Math.min(props.x, window.innerWidth - 272)) + "px",
+  top: Math.max(8, Math.min(props.y + 6, window.innerHeight - 126)) + "px",
+  width: "256px",
+}));
 
 function submit() {
   if (props.busy) return;
@@ -84,8 +70,7 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <form
       ref="cardEl"
-      class="wb-quick-add fixed z-50 rounded-[12px] border bg-popover p-2 animate-in fade-in duration-150"
-      :class="isMobileViewport ? 'slide-in-from-bottom-2' : 'zoom-in-95'"
+      class="wb-quick-add fixed z-50 rounded-[12px] border bg-popover p-2 animate-in fade-in zoom-in-95 duration-150"
       :style="{ ...style, boxShadow: '0 4px 24px rgba(0,0,0,0.10), 0 1px 3px rgba(0,0,0,0.06)' }"
       @submit.prevent="submit"
     >
